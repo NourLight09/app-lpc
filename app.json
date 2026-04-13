@@ -23,26 +23,32 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "Le Power Club",
+      "shortName": "Power Club",
+      "themeColor": "#2F414C",
+      "backgroundColor": "#2F414C",
+      "display": "standalone",
+      "startUrl": "/"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "image": "./LOGO-LPC-removebg-preview.png",
+          "imageWidth": 250,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#2F414C",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#2F414C"
           }
         }
       ]
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true
+      "reactCompiler": false
     }
   }
 }
