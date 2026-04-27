@@ -2,6 +2,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useAuth } from '@/hooks/useAuth';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React from 'react';
@@ -10,8 +11,10 @@ import { Image, Pressable, SafeAreaView, ScrollView, StyleSheet, View } from 're
 export default function ProfileScreen() {
     const colorScheme = useColorScheme() ?? 'light';
     const themeColors = Colors[colorScheme];
+    const { logout } = useAuth();
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        await logout();
         router.replace('/login');
     };
 

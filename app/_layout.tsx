@@ -7,19 +7,23 @@ import { router } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useAuth } from '@/hooks/useAuth';
+import { AuthProvider, useAuth } from '@/hooks/useAuth';
 
 export const unstable_settings = {
   initialRouteName: 'onboarding',
 };
 
-export default function RootLayout() {
+function RootLayoutContent() {
   const colorScheme = useColorScheme();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
 
   useEffect(() => {
     if (!isLoading) {
       if (isAuthenticated) {
+        if (user?.mustChangePassword) {
+          router.replace('/change-password');
+          return;
+        }
         // L'utilisateur est connecté → aller aux tabs
         router.replace('/(tabs)');
       } else {
@@ -27,7 +31,7 @@ export default function RootLayout() {
         router.replace('/onboarding');
       }
     }
-  }, [isAuthenticated, isLoading]);
+  }, [isAuthenticated, isLoading, user?.mustChangePassword]);
 
   // Montrer un loader pendant le chargement du statut auth
   if (isLoading) {
@@ -43,10 +47,19 @@ export default function RootLayout() {
       <Stack initialRouteName="onboarding">
         <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ headerShown: false }} />
+        <Stack.Screen name="change-password" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
       </Stack>
       <StatusBar style="auto" />
     </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <AuthProvider>
+      <RootLayoutContent />
+    </AuthProvider>
   );
 }

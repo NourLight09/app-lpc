@@ -6,15 +6,23 @@ import { useFetch } from '@/hooks/useFetch';
 import { useAuth } from '@/hooks/useAuth';
 import { Ionicons } from '@expo/vector-icons';
 import apiClient from '@/services/api';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, View, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useState, useCallback } from 'react';
+import { SafeAreaView, ScrollView, StyleSheet, View, ActivityIndicator, TouchableOpacity, Alert, Platform } from 'react-native';
 
 interface MissionStep {
     id: number;
     documentId: string;
     step_number: number;
     description: string;
+    title?: string;
+}
+
+interface StepValidation {
+    id: number;
+    documentId: string;
+    status: 'pending' | 'approved' | 'rejected';
+    step: { documentId: string };
 }
 
 interface MissionProgress {
@@ -41,13 +49,29 @@ export default function MissionDetailScreen() {
     const colorScheme = useColorScheme() ?? 'light';
     const themeColors = Colors[colorScheme];
     const [isStarting, setIsStarting] = useState(false);
+    const [selectedStep, setSelectedStep] = useState<MissionStep | null>(null);
 
     // Récupérer la mission avec ses étapes
-    const { data: mission, loading: missionLoading } = useFetch<Mission>(`missions/${missionId}?populate=steps`);
+    const { data: mission, loading: missionLoading, refetch: refetchMission } = useFetch<Mission>(
+        missionId ? `missions/${missionId}?populate=steps` : ''
+    );
 
     // Récupérer la progression de l'utilisateur pour cette mission
-    const { data: progressData, loading: progressLoading } = useFetch<any>(
-        user ? `mission-progresses?populate=*` : ''
+    const { data: progressData, loading: progressLoading, refetch: refetchProgress } = useFetch<any>(
+        user ? `mission-progresses?filters[user]=${user.id}&populate=*` : ''
+    );
+
+    // Récupérer les validations d'étapes
+    const { data: validationsData, loading: validationsLoading, refetch: refetchValidations } = useFetch<any>(
+        user && missionId ? `step-validations?filters[user][id]=${user.id}&filters[mission][documentId]=${missionId}&populate=step` : ''
+    );
+
+    useFocusEffect(
+        useCallback(() => {
+            refetchMission();
+            refetchProgress();
+            refetchValidations();
+        }, [missionId, refetchMission, refetchProgress, refetchValidations])
     );
 
     const handleStartMission = async () => {
@@ -58,44 +82,86 @@ export default function MissionDetailScreen() {
             const payload = {
                 data: {
                     user: user.id,
-                    mission: mission.id,
+                    mission: mission.documentId || mission.id,
                     state: 'in_progress'
                 }
             };
 
             await apiClient.post('/mission-progresses', payload);
-            Alert.alert('Mission commencée !', 'Vous participez maintenant à cette mission.');
-            router.replace('/(tabs)/missions'); // Force refresh en changeant de route
+            if (Platform.OS === 'web') {
+                setTimeout(() => {
+                    window.alert('Mission commencée ! Vous participez maintenant à cette mission.');
+                    refetchProgress(); // Reload transparently without pushState crashes
+                }, 100);
+            } else {
+                Alert.alert('Mission commencée !', 'Vous participez maintenant à cette mission.', [
+                    { text: 'OK', onPress: () => refetchProgress() }
+                ]);
+            }
         } catch (error: any) {
             console.error("Failed to start mission:", error.response?.data || error.message);
-            Alert.alert('Erreur', 'Impossible de participer à cette mission. Vérifiez que vous n\'avez pas déjà commencé.');
+            if (Platform.OS === 'web') {
+                setTimeout(() => {
+                    window.alert(`Erreur détaillée: ${error.response?.data?.error?.message || 'Impossible de participer'}`);
+                }, 100);
+            } else {
+                Alert.alert('Erreur', 'Impossible de participer à cette mission.');
+            }
         } finally {
             setIsStarting(false);
         }
     };
 
-    const handleRequestValidation = async () => {
-        if (!progress) return;
+    const handleRequestStepValidation = async (step: MissionStep) => {
+        if (!user || !mission) return;
         setIsStarting(true);
         try {
+            // Get the step validation progress ID first to check if one already exists
             const payload = {
                 data: {
-                    state: 'pending_admin'
+                    mission: mission.documentId || mission.id,
+                    step: step.documentId || step.id,
+                    status: 'pending'
                 }
             };
-            await apiClient.put(`/mission-progresses/${progress.documentId}`, payload);
-            Alert.alert('Demande envoyée !', 'Le staff va examiner et valider votre mission.');
-            router.replace('/(tabs)/missions');
+            
+            console.log('[DEBUG] POST to:', '/step-validations', 'Payload:', JSON.stringify(payload));
+            console.log('[DEBUG] User ID type:', typeof user.id, 'value:', user.id);
+            console.log('[DEBUG] Mission data:', { documentId: mission.documentId, id: mission.id });
+            console.log('[DEBUG] Step data:', { documentId: step.documentId, id: step.id });
+            
+            const response = await apiClient.post('/step-validations', payload);
+            console.log('[DEBUG] Step validation response:', response.data);
+            
+            // Recharger les données localement immédiatement
+            await refetchValidations();
+            setSelectedStep(null);
+
+            if (Platform.OS === 'web') {
+                setTimeout(() => {
+                    window.alert('Demande de validation envoyée !');
+                }, 100);
+            } else {
+                Alert.alert('Demande envoyée !', 'Le staff va examiner et valider cette étape.');
+            }
         } catch (error: any) {
-            console.error("Failed to request validation:", error.response?.data || error.message);
-            Alert.alert('Erreur', 'Impossible d\'envoyer la demande de validation.');
+            console.error("Failed to request step validation:", error.response?.data || error.message);
+            console.error("Full error response:", JSON.stringify(error.response?.data, null, 2));
+            const errorMsg = error.response?.data?.error?.message || error.response?.data?.message || "Impossible d’envoyer la demande.";
+            
+            if (Platform.OS === 'web') {
+                window.alert(`Erreur: ${errorMsg}`);
+            } else {
+                Alert.alert('Erreur', errorMsg);
+            }
         } finally {
             setIsStarting(false);
         }
     };
 
-    const isLoading = missionLoading || progressLoading;
-    const progress: MissionProgress | null = (progressData?.data || progressData || []).find((p: any) => p.mission?.documentId === missionId && p.user?.id === user?.id) || null;
+    const isLoading = missionLoading || progressLoading || validationsLoading;
+    const progress: MissionProgress | null = (progressData?.data || progressData || []).find((p: any) => p.mission?.documentId === missionId) || null;
+    const validations: StepValidation[] = Array.isArray(validationsData?.data) ? validationsData.data : (Array.isArray(validationsData) ? validationsData : []);
 
     if (isLoading) {
         return (
@@ -116,9 +182,15 @@ export default function MissionDetailScreen() {
         );
     }
 
-    const steps = mission.steps?.sort((a, b) => a.step_number - b.step_number) || [];
+    const allSteps = mission.steps?.sort((a, b) => a.step_number - b.step_number) || [];
+    
+    // Filter steps to show only those NOT approved
+    const pendingOrUnstartedSteps = allSteps.filter(step => {
+        const validation = validations.find(v => v.step?.documentId === step.documentId);
+        return !validation || validation.status !== 'approved';
+    });
+
     const isCompleted = progress?.state === 'completed';
-    const isPending = progress?.state === 'pending_admin';
     const isInProgress = progress?.state === 'in_progress';
 
     return (
@@ -145,29 +217,88 @@ export default function MissionDetailScreen() {
 
                 <View style={styles.section}>
                     <ThemedText style={styles.sectionTitle}>ÉTAPES À RÉALISER</ThemedText>
-                    {steps.length === 0 ? (
+                    {allSteps.length === 0 ? (
                         <View style={styles.stepItem}>
-                            <View style={[styles.stepNumber, { backgroundColor: isCompleted ? '#4CD964' : themeColors.brandGold }]}>
-                                <Ionicons name={isCompleted ? "checkmark" : "qr-code"} size={16} color="#FFF" />
+                            <View style={[styles.stepNumber, { backgroundColor: themeColors.brandGold }]}>
+                                <Ionicons name="information" size={16} color="#FFF" />
                             </View>
-                            <ThemedText style={styles.stepText}>
-                                {mission.type === 'daily_scan' ? "Scanner le QR Code à l'accueil" : "Action à valider par le staff"}
-                            </ThemedText>
+                            <ThemedText style={styles.stepText}>Cette mission n’a pas d’étapes spécifiques.</ThemedText>
                         </View>
                     ) : (
-                        steps.map((step, index) => (
-                            <View key={step.id} style={styles.stepItem}>
-                                <View style={[styles.stepNumber, { backgroundColor: isCompleted ? '#4CD964' : themeColors.brandGold }]}>
-                                    <ThemedText style={styles.stepNumberText}>{index + 1}</ThemedText>
-                                </View>
-                                <ThemedText style={styles.stepText}>{step.description}</ThemedText>
-                            </View>
-                        ))
+                        allSteps.map((step) => {
+                            const validation = validations.find(v => v.step?.documentId === step.documentId);
+                            const isApproved = validation?.status === 'approved';
+                            const isPending = validation?.status === 'pending';
+                            
+                            return (
+                                <TouchableOpacity 
+                                    key={step.id} 
+                                    style={[
+                                        styles.stepItem, 
+                                        isApproved && styles.approvedStep,
+                                        isPending && styles.pendingStep,
+                                        !isInProgress && styles.disabledStep
+                                    ]} 
+                                    onPress={() => isInProgress && !isApproved && setSelectedStep(step)}
+                                    disabled={!isInProgress || isApproved}
+                                >
+                                    <View style={[
+                                        styles.stepNumber, 
+                                        { backgroundColor: isApproved ? '#4CD964' : (isPending ? themeColors.brandGold : themeColors.brandRed) }
+                                    ]}>
+                                        {isApproved ? (
+                                            <Ionicons name="checkmark" size={16} color="#FFF" />
+                                        ) : (
+                                            <ThemedText style={styles.stepNumberText}>{step.step_number}</ThemedText>
+                                        )}
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <ThemedText style={[styles.stepText, isApproved && styles.approvedStepText]}>
+                                            {step.title || `Étape ${step.step_number}`}
+                                        </ThemedText>
+                                        {isPending && <ThemedText style={styles.pendingText}>Validation en attente...</ThemedText>}
+                                        {isApproved && <ThemedText style={styles.approvedText}>Validée</ThemedText>}
+                                    </View>
+                                    {isInProgress && !isApproved && (
+                                        <Ionicons name="chevron-forward" size={20} color={themeColors.text} style={{ opacity: 0.3 }} />
+                                    )}
+                                </TouchableOpacity>
+                            );
+                        })
                     )}
                 </View>
 
+                {/* Step Detail Modal-like view */}
+                {selectedStep && (
+                    <View style={[styles.stepDetailContainer, { backgroundColor: colorScheme === 'dark' ? '#1c1c1e' : '#f2f2f7' }]}>
+                        <View style={styles.stepDetailHeader}>
+                            <ThemedText type="defaultSemiBold">Détails de l’étape {selectedStep.step_number}</ThemedText>
+                            <TouchableOpacity onPress={() => setSelectedStep(null)}>
+                                <Ionicons name="close-circle" size={24} color={themeColors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        <ThemedText style={styles.stepDescription}>{selectedStep.description}</ThemedText>
+
+                        {(() => {
+                          const existing = validations.find(v => v.step?.documentId === selectedStep.documentId);
+                          const canRequest = !existing || existing.status === 'rejected';
+                          return canRequest ? (
+                            <TouchableOpacity
+                                style={[styles.validateButton, isStarting && styles.disabledButton]}
+                                onPress={() => handleRequestStepValidation(selectedStep)}
+                                disabled={isStarting}
+                            >
+                                <ThemedText style={styles.validateButtonText}>
+                                    {isStarting ? 'ENVOI...' : 'DEMANDER LA VALIDATION'}
+                                </ThemedText>
+                            </TouchableOpacity>
+                          ) : null;
+                        })()}
+                    </View>
+                )}
+
                 <View style={styles.statusSection}>
-                    <ThemedText style={styles.sectionTitle}>STATUT</ThemedText>
+                    <ThemedText style={styles.sectionTitle}>STATUT GLOBAL</ThemedText>
                     <View style={[styles.statusCard, { backgroundColor: colorScheme === 'dark' ? '#1c1c1e' : '#f2f2f7' }]}>
                         {isCompleted ? (
                             <>
@@ -175,50 +306,30 @@ export default function MissionDetailScreen() {
                                 <ThemedText style={styles.statusTitle}>Mission Terminée !</ThemedText>
                                 <ThemedText style={styles.statusDesc}>Bravo, vous avez remporté les points.</ThemedText>
                             </>
-                        ) : isPending ? (
-                            <>
-                                <Ionicons name="time" size={48} color={themeColors.brandGold} />
-                                <ThemedText style={styles.statusTitle}>En attente de validation</ThemedText>
-                                <ThemedText style={styles.statusDesc}>Le staff doit valider votre mission.</ThemedText>
-                            </>
                         ) : isInProgress ? (
                             <>
                                 <Ionicons name="flash" size={48} color={themeColors.brandRed} />
                                 <ThemedText style={styles.statusTitle}>Mission en cours</ThemedText>
-                                <ThemedText style={styles.statusDesc}>Continuez vos efforts pour valider les étapes.</ThemedText>
+                                <ThemedText style={styles.statusDesc}>Validez chaque étape pour terminer la mission.</ThemedText>
                             </>
                         ) : (
                             <>
                                 <Ionicons name="lock-open" size={48} color={themeColors.text} style={{ opacity: 0.5 }} />
                                 <ThemedText style={styles.statusTitle}>Disponible</ThemedText>
                                 <ThemedText style={styles.statusDesc}>Participez à cette mission dès maintenant.</ThemedText>
+                                
+                                <TouchableOpacity
+                                    style={[styles.startButton, isStarting && styles.disabledButton, { marginTop: 20, width: '100%' }]}
+                                    onPress={handleStartMission}
+                                    disabled={isStarting}
+                                >
+                                    <ThemedText style={styles.startButtonText}>
+                                        {isStarting ? 'DÉMARRAGE...' : 'PARTICIPER À LA MISSION'}
+                                    </ThemedText>
+                                </TouchableOpacity>
                             </>
                         )}
                     </View>
-
-                    {!progress && (
-                        <TouchableOpacity
-                            style={[styles.startButton, isStarting && styles.disabledButton]}
-                            onPress={handleStartMission}
-                            disabled={isStarting}
-                        >
-                            <ThemedText style={styles.startButtonText}>
-                                {isStarting ? 'DÉMARRAGE...' : 'PARTICIPER À LA MISSION'}
-                            </ThemedText>
-                        </TouchableOpacity>
-                    )}
-
-                    {isInProgress && mission.type === 'multi_step' && (
-                        <TouchableOpacity
-                            style={[styles.startButton, isStarting && styles.disabledButton, { backgroundColor: themeColors.brandGold }]}
-                            onPress={handleRequestValidation}
-                            disabled={isStarting}
-                        >
-                            <ThemedText style={[styles.startButtonText, { color: '#FFF' }]}>
-                                {isStarting ? 'ENVOI...' : 'DEMANDER LA VALIDATION'}
-                            </ThemedText>
-                        </TouchableOpacity>
-                    )}
                 </View>
             </ScrollView>
         </SafeAreaView>
@@ -293,6 +404,30 @@ const styles = StyleSheet.create({
         padding: 15,
         borderRadius: 12,
     },
+    pendingStep: {
+        opacity: 0.7,
+        borderWidth: 1,
+        borderColor: '#E1AC45',
+    },
+    approvedStep: {
+        opacity: 0.8,
+        backgroundColor: 'rgba(76, 217, 100, 0.1)',
+        borderWidth: 1,
+        borderColor: '#4CD964',
+    },
+    disabledStep: {
+        opacity: 0.5,
+    },
+    approvedStepText: {
+        color: '#4CD964',
+        fontWeight: 'bold',
+    },
+    approvedText: {
+        fontSize: 12,
+        color: '#4CD964',
+        marginTop: 2,
+        fontWeight: 'bold',
+    },
     stepNumber: {
         width: 28,
         height: 28,
@@ -309,6 +444,41 @@ const styles = StyleSheet.create({
     stepText: {
         fontSize: 15,
         flex: 1,
+    },
+    pendingText: {
+        fontSize: 12,
+        color: '#E1AC45',
+        marginTop: 2,
+    },
+    stepDetailContainer: {
+        padding: 20,
+        borderRadius: 16,
+        marginBottom: 24,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.1)',
+    },
+    stepDetailHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 12,
+    },
+    stepDescription: {
+        fontSize: 16,
+        lineHeight: 24,
+        marginBottom: 20,
+        opacity: 0.9,
+    },
+    validateButton: {
+        backgroundColor: '#E1AC45',
+        padding: 16,
+        borderRadius: 12,
+        alignItems: 'center',
+    },
+    validateButtonText: {
+        color: '#000',
+        fontWeight: 'bold',
+        fontSize: 16,
     },
     statusSection: {
         marginTop: 10,

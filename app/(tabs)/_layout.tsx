@@ -14,7 +14,7 @@ import apiClient from '@/services/api';
 const LAST_SCAN_KEY = '@last_qr_scan_date';
 
 export default function TabLayout() {
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const colorScheme = useColorScheme();
   const themeColors = Colors[colorScheme ?? 'light'];
   const [isScannerVisible, setScannerVisible] = useState(false);
@@ -36,31 +36,21 @@ export default function TabLayout() {
         return;
       }
 
-      // 1. Fetch the mission corresponding to this QR code
-      const missionsRes = await apiClient.get(`missions?filters[qr_code_value][$eq]=${data}`);
-      const mission = missionsRes.data.data?.[0] || missionsRes.data?.[0];
-
-      if (!mission) {
-        Alert.alert("Mission non trouvée", "Ce QR Code ne correspond à aucune mission active.");
-        return;
-      }
-
-      // 2. Create mission progress (Daily Scan is instantly completed)
-      await apiClient.post('/mission-progresses', {
+      // 1. Send check-in request (backend validates QR + enforces daily limit)
+      const res = await apiClient.post('/checkin', {
         data: {
-          user: user?.id,
-          mission: mission.id,
-          state: 'completed',
-          completed_at: new Date().toISOString()
-        }
+          qr: data,
+        },
       });
-      
+
+      const pointsAdded = res.data?.data?.pointsAdded ?? 0;
+
       await AsyncStorage.setItem(LAST_SCAN_KEY, today);
       await refreshUser(); // Update points in the UI
 
       Alert.alert(
         "Check-in réussi !",
-        `Félicitations ! Mission "${mission.title}" terminée. +${mission.reward_points} points !`,
+        `Félicitations ! +${pointsAdded} points !`,
         [{ text: "SUPER" }]
       );
     } catch (e: any) {

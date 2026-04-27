@@ -10,8 +10,8 @@ import { Dimensions, Image, KeyboardAvoidingView, Platform, Pressable, SafeAreaV
 const { width } = Dimensions.get('window');
 
 export default function LoginScreen() {
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
+    const [email, setEmail] = useState('demo-app@powerclub.fr');
+    const [password, setPassword] = useState('DemoApp2026!');
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { login } = useAuth();
@@ -26,7 +26,7 @@ export default function LoginScreen() {
 
         setIsLoading(true);
         try {
-            await login(email.trim(), password);
+            await login(email, password);
             router.replace('/(tabs)');
         } catch (error: any) {
             console.error('Login error:', error);
@@ -55,7 +55,7 @@ export default function LoginScreen() {
                 </View>
 
                 <View style={styles.form}>
-
+                    <ThemedText style={styles.helpText}>Identifiants de test préremplis ✓</ThemedText>
 
                     <View style={styles.inputContainer}>
                         <TextInput

@@ -6,9 +6,9 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useFetch } from '@/hooks/useFetch';
 import { useAuth } from '@/hooks/useAuth';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import React, { useState, useMemo, useCallback } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, View, ActivityIndicator, TouchableOpacity, RefreshControl } from 'react-native';
+import { SafeAreaView, ScrollView, StyleSheet, View, ActivityIndicator, TouchableOpacity } from 'react-native';
 
 interface Mission {
     id: number;
@@ -32,17 +32,20 @@ export default function MissionsScreen() {
     const colorScheme = useColorScheme() ?? 'light';
     const themeColors = Colors[colorScheme];
     const [activeTab, setActiveTab] = useState('available'); // available, in_progress, completed
-    const [refreshing, setRefreshing] = useState(false);
 
     // Fetch all missions and user's progress
     const { data: missionsData, loading: missionsLoading, error: missionsError, refetch: refetchMissions } = useFetch<Mission[]>('missions?populate=*&sort=createdAt:desc');
-    const { data: progressData, loading: progressLoading, error: progressError, refetch: refetchProgress } = useFetch<any>('mission-progresses?populate=*');
+    const { data: progressData, loading: progressLoading, error: progressError, refetch: refetchProgress } = useFetch<any>(
+        user ? 'mission-progresses?populate=*' : ''
+    );
 
-    const onRefresh = useCallback(async () => {
-        setRefreshing(true);
-        await Promise.all([refetchMissions(), refetchProgress()]);
-        setRefreshing(false);
-    }, [refetchMissions, refetchProgress]);
+    // Refetch progress whenever screen is focused
+    useFocusEffect(
+        useCallback(() => {
+            console.log('[DEBUG] MissionsScreen focused - refetching progress');
+            refetchProgress();
+        }, [user, refetchProgress])
+    );
 
     const isLoading = missionsLoading || progressLoading;
     const error = missionsError || progressError;
@@ -50,7 +53,9 @@ export default function MissionsScreen() {
     // Memoize the filtered lists to avoid re-calculation on every render
     const { availableMissions, inProgressMissions, completedMissions } = useMemo(() => {
         const allMissions = missionsData || [];
-        const allProgress: MissionProgress[] = (progressData?.data || progressData || []).filter(p => p.user?.id === user?.id);
+        const allProgress: MissionProgress[] = Array.isArray(progressData?.data) 
+            ? progressData.data 
+            : (Array.isArray(progressData) ? progressData : []);
 
         const completed = allMissions.filter(m => 
             allProgress.some(p => p.mission?.documentId === m.documentId && p.state === 'completed')
@@ -60,7 +65,10 @@ export default function MissionsScreen() {
             allProgress.some(p => p.mission?.documentId === m.documentId && (p.state === 'in_progress' || p.state === 'pending_admin'))
         );
         
-        const inProgressOrCompletedIds = new Set([...completed.map(m => m.documentId), ...inProgress.map(m => m.documentId)]);
+        const inProgressOrCompletedIds = new Set([
+            ...completed.map(m => m.documentId), 
+            ...inProgress.map(m => m.documentId)
+        ]);
 
         const available = allMissions.filter(m => !inProgressOrCompletedIds.has(m.documentId));
 
@@ -72,7 +80,10 @@ export default function MissionsScreen() {
     }, [missionsData, progressData]);
 
     const renderMissionCard = (mission: Mission) => {
-        const allProgress: MissionProgress[] = progressData?.data || progressData || [];
+        const allProgress: MissionProgress[] = Array.isArray(progressData?.data) 
+            ? progressData.data 
+            : (Array.isArray(progressData) ? progressData : []);
+            
         const progress = allProgress.find(p => p.mission?.documentId === mission.documentId);
         const isCompleted = progress?.state === 'completed';
         const isPending = progress?.state === 'pending_admin';
@@ -111,7 +122,7 @@ export default function MissionsScreen() {
         available: availableMissions,
         in_progress: inProgressMissions,
         completed: completedMissions,
-    }[activeTab];
+    }[activeTab] ?? [];
 
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: themeColors.background }}>
@@ -136,17 +147,7 @@ export default function MissionsScreen() {
                         <ThemedText style={styles.errorText}>Erreur lors du chargement des missions</ThemedText>
                     </View>
                 ) : (
-                    <ScrollView 
-                        contentContainerStyle={styles.scrollContent}
-                        refreshControl={
-                            <RefreshControl 
-                                refreshing={refreshing} 
-                                onRefresh={onRefresh} 
-                                tintColor={themeColors.brandRed}
-                                colors={[themeColors.brandRed]}
-                            />
-                        }
-                    >
+                    <ScrollView contentContainerStyle={styles.scrollContent}>
                         {missionsToDisplay.length === 0 ? (
                             <ThemedText style={styles.emptyText}>Aucune mission dans cette catégorie</ThemedText>
                         ) : (

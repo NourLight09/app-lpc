@@ -1,5 +1,5 @@
 import type { PropsWithChildren, ReactElement } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Platform, ScrollView, View } from 'react-native';
 import Animated, {
   interpolate,
   useAnimatedRef,
@@ -43,6 +43,17 @@ export default function ParallaxScrollView({
       ],
     };
   });
+
+  if (Platform.OS === 'web') {
+    return (
+      <ScrollView style={{ backgroundColor, flex: 1 }} scrollEventThrottle={16}>
+        <View style={[styles.header, { backgroundColor: headerBackgroundColor[colorScheme] }]}>
+          {headerImage}
+        </View>
+        <ThemedView style={styles.content}>{children}</ThemedView>
+      </ScrollView>
+    );
+  }
 
   return (
     <Animated.ScrollView

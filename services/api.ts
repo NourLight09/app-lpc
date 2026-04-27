@@ -6,9 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  * Manages all HTTP requests to Strapi backend
  */
 
-// Détection automatique de l'hôte pour faciliter le test local (Browser vs Mobile)
-// Sur PC, localhost marche. Sur mobile, il faut l'IP.
-const API_URL = 'https://admin.lepowerclub90.com/api';
+// Utilisation de la variable d'environnement Expo
+const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:1337/api';
 
 console.log('[API] Detected base URL:', API_URL);
 
